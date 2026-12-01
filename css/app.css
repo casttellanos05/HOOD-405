@@ -320,3 +320,20 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .cod-fila .cod-auto { flex: 1; min-width: 0; font-weight: 800; letter-spacing: .04em; }
 .cod-fila .cod-auto[readonly] { background: var(--soft); }
 .cod-fila .btn { flex: none; white-space: nowrap; }
+
+/* ---------- varias tallas o colores (Nuevo producto) ---------- */
+.var-seg { margin-bottom: 10px; }
+.var-seg .seg { display: flex; } .var-seg .seg button { flex: 1; padding: 7px 8px; }
+.var { margin-bottom: 10px; }
+.var .chips-cat { margin-bottom: 6px; }
+.var .cod-fila input { flex: 1; min-width: 0; }
+.var-chip { background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; min-height: 40px; min-width: 48px; font-weight: 700; }
+.var-chip.on { background: #434b53; border-color: #434b53; color: #fff; }
+.var-tabla { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.var-grupo { margin-top: 10px; }
+.var-color { font-weight: 800; margin-bottom: 4px; }
+.var-celdas { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.var-celda { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.var-celda span { font-size: 12px; font-weight: 700; color: var(--muted); }
+.var-celda input { width: 100%; text-align: center; font-weight: 800; }
+.var-celda small { font-size: 11px; color: var(--muted); }
