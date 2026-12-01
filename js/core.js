@@ -573,11 +573,91 @@ var HOOD = (function () {
     return total;
   }
 
+  /* ----- Códigos automáticos: letra(s) del tipo de prenda + número consecutivo (M001, MN001…) ----- */
+  /** Cada renglón es un tipo de prenda: la primera palabra es el nombre del tipo y las demás son otras formas de llamarle. */
+  const TIPOS_PRENDA = ['playera camiseta tshirt polo', 'camisa', 'sudadera hoodie', 'chamarra chaqueta rompevientos', 'sueter', 'chaleco', 'pantalon jean jogger pants', 'short bermuda', 'traje', 'saco',
+    'boxer calzon trusa', 'calceta calcetin', 'gorra cachucha', 'gorro', 'sombrero', 'mochila backpack', 'bolsa', 'mariconera crossbody', 'monedero', 'cartera billetera', 'tarjetero', 'cinturon cinto', 'pulsera brazalete',
+    'collar', 'cadena', 'dije', 'anillo', 'arete', 'reloj', 'lentes gafas', 'tenis sneakers', 'zapato', 'bota', 'sandalia chancla', 'perfume locion', 'llavero', 'conjunto', 'maleta', 'bufanda', 'guantes', 'corbata'];
+  const VACIAS = { de: 1, del: 1, la: 1, el: 1, los: 1, las: 1, con: 1, sin: 1, para: 1, por: 1, una: 1, uno: 1, par: 1, the: 1 };
+  /** Categorías que juntan cosas distintas: no dicen qué es la prenda, así que ahí decide la descripción. */
+  const GENERICAS = {};
+  'accesorio joyeria bisuteria ropa otro vario general regalo novedad oferta nuevo caballero hombre dama unisex categoria producto articulo temporada calzado marroquineria piel'.split(' ').forEach(w => { GENERICAS[w] = 1; });
+  const palabrasDe = s => str(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/t-shirt/g, 'tshirt').split(/[^a-z0-9]+/).filter(w => /^[a-z]{3,}$/.test(w) && !VACIAS[w]);
+  /** Singular y plural dan lo mismo: cinturones = cinturon, relojes = reloj, lentes = lente. */
+  const raiz = w => (w.length > 3 ? w.replace(/s$/, '').replace(/e$/, '') : w);
+  const TIPO_DE = Object.create(null);
+  TIPOS_PRENDA.forEach(l => { const v = l.split(' '); v.forEach(w => { TIPO_DE[raiz(w)] = v[0]; }); });
+  const claveCatProd = c => palabrasDe(c).map(raiz).join(' ');
+
+  /** Qué es la prenda: primero lo que diga la descripción, luego la categoría y, si ninguna se reconoce, la primera palabra de la descripción. */
+  function tipoPrenda(nombre, cat) {
+    const n = palabrasDe(nombre), c = palabrasDe(cat), conocida = l => l.find(w => TIPO_DE[raiz(w)]);
+    const k = conocida(n) || conocida(c);
+    if (k) return TIPO_DE[raiz(k)];
+    // Categoría propia (Termos, Velas…): manda la categoría. Categoría genérica (Accesorios, Joyería…): manda la descripción.
+    if (c.length && !GENERICAS[raiz(c[0])]) return raiz(c[0]);
+    return raiz(n[0] || c[0] || 'articulo');
+  }
+  function partesCodigo(c) {
+    const m = /^([A-Z]{1,4})[-_ ]?(\d{1,5})$/.exec(str(c).trim().toUpperCase());
+    return m ? { letras: m[1], n: Number(m[2]), ancho: m[2].length } : null;
+  }
+  /** Letras para un tipo nuevo, de la más corta a la más larga: M, MN, MD… Nunca terminan en O ni I porque se confunden con 0 y 1. */
+  function letrasPosibles(tipo) {
+    const ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ'.split('');
+    const w = palabrasDe(tipo).join('').toUpperCase() || 'ARTICULO', f = w[0], r = w.slice(1).split(''), l = [f];
+    r.filter(x => !/[AEIOU]/.test(x)).forEach(x => l.push(f + x));
+    r.forEach(x => l.push(f + x));
+    ABC.forEach(x => l.push(f + x));
+    ABC.forEach(x => ABC.forEach(y => l.push(f + x + y)));
+    return l.filter(x => !/[OI]$/.test(x));
+  }
+
+  /**
+   * Código para un producto nuevo según su descripción y categoría, aprendido de lo ya registrado:
+   *  - si ese tipo de prenda ya tiene sus letras (mochila: M) sigue con el número que toca;
+   *  - si es un tipo nuevo toma letras que NADIE use (monedero: la M es de mochila, entonces MN001).
+   * Nunca repite un número usado, aunque el producto esté inactivo o solo quede en ventas, compras o apartados.
+   */
+  function codigoNuevo(db, nombre, cat) {
+    const tipo = tipoPrenda(nombre, cat), letras = {}, filas = [], cuenta = {}, dueno = {}, ocupados = {};
+    const ver = c => {
+      const p = partesCodigo(c);
+      if (!p) return;
+      const x = letras[p.letras] || (letras[p.letras] = { max: 0, ancho: 3 });
+      if (p.n > x.max) x.max = p.n;
+      if (p.ancho > x.ancho) x.ancho = p.ancho;
+    };
+    db.productos.forEach(r => {
+      const p = partesCodigo(r[0]);
+      ocupados[str(r[0]).trim().toUpperCase()] = 1;
+      if (!p) return;
+      ver(r[0]);
+      filas.push({ l: p.letras, tipo: tipoPrenda(r[CPR.NOMBRE], r[CPR.CAT]), cat: claveCatProd(r[CPR.CAT]) });
+    });
+    db.entradas.forEach(r => ver(r[CE.CODIGO])); db.ventas.forEach(r => ver(r[CV.CODIGO])); db.apartados.forEach(r => ver(r[CP.CODIGO]));
+    // dueño de cada letra: el tipo que más la usa
+    filas.forEach(f => { const c = cuenta[f.l] || (cuenta[f.l] = {}); c[f.tipo] = (c[f.tipo] || 0) + 1; });
+    Object.keys(cuenta).forEach(l => { dueno[l] = Object.keys(cuenta[l]).sort((a, b) => cuenta[l][b] - cuenta[l][a])[0]; });
+    // letras que este tipo ya usa: las suyas, o compartidas a propósito dentro de una misma categoría
+    const compartida = l => filas.some(f => f.l === l && f.tipo === tipo && filas.some(g => g.l === l && g.tipo === dueno[l] && g.cat === f.cat));
+    const mias = Object.keys(cuenta).filter(l => cuenta[l][tipo] && (dueno[l] === tipo || compartida(l)))
+      .sort((a, b) => (dueno[b] === tipo) - (dueno[a] === tipo) || cuenta[b][tipo] - cuenta[a][tipo]);
+    const nuevo = !mias.length, ops = letrasPosibles(tipo);
+    const l = nuevo ? ops.find(x => !letras[x]) : mias[0];
+    const x = letras[l] || { max: 0, ancho: 3 };
+    let n = x.max, codigo;
+    do { n++; codigo = l + String(n).padStart(x.ancho, '0'); } while (ocupados[codigo]);
+    return { codigo, letras: l, tipo, nuevo, ocupada: nuevo && l !== ops[0] ? { letras: ops[0], tipo: dueno[ops[0]] || '' } : null };
+  }
+
   function opProductoAlta(db, op) {
     const a = op.args || {}, st = sello(op);
-    const codigo = String(a.codigo || '').trim();
+    const existe = c => db.productos.some(r => str(r[0]).trim().toUpperCase() === c.toUpperCase());
+    let codigo = String(a.codigo || '').trim();
+    if (a.auto === true && (!codigo || existe(codigo))) codigo = codigoNuevo(db, a.nombre, a.cat).codigo; // otro aparato ganó ese código: toma el siguiente libre
     if (!codigo) return { ok: false, msg: 'Escribe el código del producto' };
-    if (mapaProd(db)[codigo]) return { ok: false, msg: 'Ya existe un producto con el código ' + codigo };
+    if (existe(codigo)) return { ok: false, msg: 'Ya existe un producto con el código ' + codigo };
     const nombre = String(a.nombre || '').trim();
     if (nombre.length < 2) return { ok: false, msg: 'Escribe el nombre del producto' };
     const costo = r2(num(a.costo)), precio = r2(num(a.precio)), cant = Math.floor(num(a.cant)), min = Math.max(0, Math.floor(num(a.min)));
@@ -1360,7 +1440,7 @@ var HOOD = (function () {
     configBase, nuevaDb, normalizar, textoProd, activoProd, mapaProd, vendedorDe, clienteActivo, codigoInfo,
     recomputeDisp, recalcular, creditos, apartados, sincronizarApartados, revisarApartados, aplicar, aplicarSeguro, validarConfig,
     inventario, periodo, serie, resumenVendedores, corteDiario, nomina, nominaSemana, semanasNomina, listaCreditos, listaApartados, avisos,
-    cuentaCliente, cuentaApartados, meta, misComisiones, catalogoPublico, snapshotDueno, snapshotVendedor, minApartado, esSueldos, CAT_GASTOS_BASE };
+    codigoNuevo, tipoPrenda, cuentaCliente, cuentaApartados, meta, misComisiones, catalogoPublico, snapshotDueno, snapshotVendedor, minApartado, esSueldos, CAT_GASTOS_BASE };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = HOOD;

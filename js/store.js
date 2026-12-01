@@ -181,14 +181,30 @@ const Store = (() => {
   let temporizador = null;
   function sincronizarPronto() { clearTimeout(temporizador); temporizador = setTimeout(() => sync(), 400); }
 
+  /* Códigos automáticos: si dos aparatos sin internet crearon el mismo código, el servidor le da otro al segundo y aquí se corrige lo que siga en la cola. */
+  const usaCodigo = (op, c) => op.tipo !== 'producto_alta' && JSON.stringify(op.args || {}).indexOf(JSON.stringify(String(c))) >= 0;
+  /** El lote se corta en un alta automática cuyo código ya usan operaciones posteriores: así se sabe su código definitivo antes de enviarlas. */
+  function cortarLote(lote, todas) {
+    const i = lote.findIndex((x, k) => x.tipo === 'producto_alta' && x.args && x.args.auto && todas.slice(k + 1).some(y => usaCodigo(y, x.args.codigo)));
+    return i >= 0 ? lote.slice(0, i + 1) : lote;
+  }
+  function cambiarCodigo(op, de, a) {
+    if (op.tipo === 'producto_alta' || !op.args) return;
+    const g = op.args, cam = v => (String(v) === de ? a : v);
+    if (g.codigo !== undefined) g.codigo = cam(g.codigo);
+    if (Array.isArray(g.codigos)) g.codigos = g.codigos.map(cam);
+    if (Array.isArray(g.items)) g.items.forEach(it => { it.codigo = cam(it.codigo); });
+    if (op.tipo === 'cancelar' && g.que === 'producto') g.id = cam(g.id);
+  }
+
   async function sync(o) {
     o = o || {};
     if (S.syncing || !S.user || !S.key || !S.api) return;
     if (!navigator.onLine && !o.forzar) { S.online = false; emit('status'); return; }
     S.syncing = true; emit('status');
     try {
-      for (let vuelta = 0; vuelta < 12; vuelta++) {
-        const lote = mias().slice(0, 40);
+      for (let vuelta = 0; vuelta < 40; vuelta++) {
+        const todas = mias(), lote = cortarLote(todas.slice(0, 40), todas);
         const pedirTodo = !!(o.completo || !S.snap);
         const r = await llamar({ a: 'sync', k: S.key, ops: lote, rev: S.rev, full: pedirTodo });
         S.online = true;
@@ -204,6 +220,10 @@ const Store = (() => {
           const res = (r.res || {})[x.id];
           if (!res && r.same) return;
           if (res && res.retry) return;
+          if (res && res.ok && x.tipo === 'producto_alta' && x.args.auto && res.codigo && res.codigo !== x.args.codigo) {
+            S.queue.slice(S.queue.findIndex(y => y.id === x.id) + 1).forEach(y => cambiarCodigo(y, String(x.args.codigo), res.codigo));
+            UI.toast('El código ' + x.args.codigo + ' ya se había usado en otro aparato: ' + (x.args.nombre || 'el producto') + ' quedó como ' + res.codigo, 'mal', 9000);
+          }
           S.queue = S.queue.filter(y => y.id !== x.id); cambioCola = true;
           if (!res || res.ok === false) S.rejected.push({ id: x.id, tipo: x.tipo, por: x.por, f: x.f, h: x.h, resumen: resumenOp(x), msg: res && res.msg ? res.msg : 'El servidor no la aceptó', t: Date.now() });
         });

@@ -48,11 +48,28 @@
   /** Formulario de producto nuevo = compra inicial = reinversión. */
   function formNuevo(db) {
     const f = {
-      codigo: UI.entrada({ placeholder: 'Ej. P010' }), nombre: UI.entrada({ placeholder: 'Ej. Playera oversize' }),
+      codigo: UI.entrada({ class: 'cod-auto', readonly: true, placeholder: 'Se crea solo', 'aria-label': 'Código' }), nombre: UI.entrada({ placeholder: 'Ej. Playera oversize' }),
       talla: UI.entrada({ placeholder: 'M, G, 32…' }), color: UI.entrada({ placeholder: 'Negro' }), cat: Cats.selector(Store.view(), ''),
       costo: UI.dinero({ placeholder: '0.00' }), precio: UI.dinero({ placeholder: '0.00' }), cant: UI.dinero({ step: '1', placeholder: '0' }), min: UI.dinero({ step: '1', value: '2' }),
       efectivo: h('input', { type: 'checkbox' }), notas: UI.entrada({ placeholder: 'Proveedor, factura…' })
     };
+    /* Código automático: se calcula con la descripción y la categoría. "Escribirlo a mano" es solo para casos especiales (p. ej. código de barras). */
+    let auto = true;
+    const ayuda = h('small', null), nom = t => t.charAt(0).toUpperCase() + t.slice(1);
+    const codigoAuto = () => {
+      if (!auto) return;
+      const cat = f.cat.valor(), nombre = f.nombre.value.trim();
+      if (!cat || nombre.length < 2) { f.codigo.value = ''; ayuda.textContent = 'Se crea solo al escribir el nombre y elegir la categoría.'; return; }
+      const r = HOOD.codigoNuevo(Store.view(), nombre, cat);
+      f.codigo.value = r.codigo;
+      ayuda.textContent = r.nuevo ? nom(r.tipo) + ': letras nuevas ' + r.letras + (r.ocupada ? ' (' + r.ocupada.letras + ' ya es de ' + (r.ocupada.tipo || 'otro producto') + ')' : '') : nom(r.tipo) + ' usa ' + r.letras + ' · es el siguiente número';
+    };
+    const btnMano = h('button', { class: 'btn chico', type: 'button', onclick: () => {
+      auto = !auto; f.codigo.readOnly = auto; btnMano.textContent = auto ? 'Escribirlo a mano' : 'Que se cree solo';
+      if (auto) codigoAuto(); else { ayuda.textContent = 'Escribe el código. No puede repetirse.'; f.codigo.focus(); }
+    } }, 'Escribirlo a mano');
+    const campoCodigo = h('div', { class: 'campo' }, h('span', { class: 'et' }, 'Código'), h('div', { class: 'fila cod-fila' }, f.codigo, btnMano), ayuda);
+    f.nombre.addEventListener('input', codigoAuto); f.cat.el.addEventListener('input', codigoAuto); f.cat.el.addEventListener('change', codigoAuto); codigoAuto();
     const resumen = h('div', { class: 'aviso info' });
     const msg = h('div', { class: 'aviso mal', style: { display: 'none' } });
     const calc = () => {
@@ -62,8 +79,9 @@
     };
     ['costo', 'precio', 'cant'].forEach(k => f[k].addEventListener('input', calc)); calc();
     const cuerpo = h('div', null,
-      h('div', { class: 'grid2' }, UI.campo('Código', f.codigo), UI.campo('Nombre', f.nombre)),
+      UI.campo('Nombre (descripción)', f.nombre, 'Empieza con lo que es: Mochila…, Monedero…, Playera…'),
       UI.campo('Categoría', f.cat.el, 'Elige una de la lista o crea una nueva.'),
+      campoCodigo,
       h('div', { class: 'grid2' }, UI.campo('Talla', f.talla), UI.campo('Color', f.color)),
       h('div', { class: 'grid2' }, UI.campo('Costo por pieza', f.costo), UI.campo('Precio de venta', f.precio)),
       h('div', { class: 'grid2' }, UI.campo('Piezas compradas', f.cant), UI.campo('Stock mínimo (aviso)', f.min)),
@@ -71,14 +89,14 @@
     UI.modal({ titulo: 'Nuevo producto', cuerpo, acciones: [{ texto: 'Cancelar', tipo: 'ghost' }, { texto: 'Guardar', tipo: 'primary', cerrar: false, onclick: async (cerrar, btn) => {
       const cat = f.cat.valor();
       if (!cat) { msg.textContent = 'Elige la categoría del producto (o crea una nueva).'; msg.style.display = ''; return; }
-      btn.disabled = true;
-      const r = await hacerConAviso('producto_alta', { codigo: f.codigo.value, nombre: f.nombre.value, cat, talla: f.talla.value, color: f.color.value,
+      btn.disabled = true; codigoAuto(); // por si mientras tanto llegó un producto de otro aparato
+      const r = await hacerConAviso('producto_alta', { codigo: auto ? f.codigo.value : f.codigo.value.trim().toUpperCase(), auto, nombre: f.nombre.value, cat, talla: f.talla.value, color: f.color.value,
         costo: UI.leerNum(f.costo.value), precio: UI.leerNum(f.precio.value), cant: Math.floor(UI.leerNum(f.cant.value)), min: Math.floor(UI.leerNum(f.min.value)),
         efectivo: f.efectivo.checked, notas: f.notas.value });
       btn.disabled = false;
       if (r.cancelado) return;
       if (!r.ok) { msg.textContent = r.msg; msg.style.display = ''; return; }
-      cerrar(); UI.toast('Producto guardado' + (r.reinversion ? ' · reinversión ' + money(r.reinversion) : ''), 'ok'); App.refresh();
+      cerrar(); UI.toast('Producto guardado con el código ' + r.codigo + (r.reinversion ? ' · reinversión ' + money(r.reinversion) : ''), 'ok'); App.refresh();
     } }] });
   }
 
